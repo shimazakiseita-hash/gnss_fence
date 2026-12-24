@@ -26,6 +26,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'fence_monitor = gnss_fence.fence_monitor:main',
         ],
     },
 )
