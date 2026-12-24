@@ -199,6 +199,9 @@ check_launch() {
     stop_group "$reader"
     stop_group "$node"
     check_no_traceback "$line"
+    if grep -q 'process has died' "$logs/node"; then
+        ng "$line"
+    fi
 }
 
 check_launch "$LINENO" 1

@@ -3,15 +3,18 @@
 '''GNSSの位置からフェンスの内外と境界までの距離を配信する。'''
 
 import math
+import signal
 import sys
+import threading
 
 import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.exceptions import InvalidParameterTypeException
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import NavSatFix
 from std_msgs.msg import Float64, String
 
@@ -79,15 +82,22 @@ class FenceMonitor(Node):
 
 
 def main(args=None):
+    stop_event = threading.Event()
+    signal.signal(signal.SIGINT, lambda signum, frame: stop_event.set())
+    signal.signal(signal.SIGTERM, lambda signum, frame: stop_event.set())
     try:
-        rclpy.init(args=args)
+        rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
         try:
             node = FenceMonitor()
         except (ValueError, InvalidParameterTypeException) as error:
             print(f'fence_monitor: {error}', file=sys.stderr)
             return 1
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        # 0.5秒周期のタイマーがあるため、spin_once() は待ち続けない。
+        while not stop_event.is_set():
+            executor.spin_once()
     finally:
+        # 終了間際に届く2回目の SIGINT で強制終了されないようにする。
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         rclpy.try_shutdown()
