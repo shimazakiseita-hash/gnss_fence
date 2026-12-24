@@ -33,6 +33,12 @@ stop_group() {
     wait "$1" 2>/dev/null
 }
 
+check_no_traceback() {
+    if grep -q Traceback "$logs/node"; then
+        ng "$1"
+    fi
+}
+
 cleanup() {
     local pid
     for pid in "${groups[@]}"; do
@@ -155,13 +161,12 @@ if ! wait_group "$node" 10; then
     kill -KILL -- "-$node" 2>/dev/null
 fi
 wait "$node" || ng "$LINENO"
-if grep -q Traceback "$logs/node"; then
-    ng "$LINENO"
-fi
+check_no_traceback "$LINENO"
 
 # 起動直後の途絶、測位の復帰、再途絶を確認する。
 start_node
 start_reader state String
+state_reader=$reader
 start_reader margin Float64
 wait_log "$logs/state" unknown 2 || ng "$LINENO"
 wait_log "$logs/margin" nan 2 || ng "$LINENO"
@@ -176,9 +181,36 @@ margin_count=$(grep -Fxc nan "$logs/margin")
 wait_log "$logs/state" unknown "$((state_count + 2))" || ng "$LINENO"
 wait_log "$logs/margin" nan "$((margin_count + 2))" || ng "$LINENO"
 stop_group "$node"
-if grep -q Traceback "$logs/node"; then
-    ng "$LINENO"
-fi
+check_no_traceback "$LINENO"
+stop_group "$state_reader"
+stop_group "$reader"
+
+check_launch() {
+    local line=$1 variance=$2 node sender reader
+    shift 2
+    env --default-signal=INT setsid ros2 launch gnss_fence gnss_fence.launch.py \
+        "$@" >"$logs/node" 2>&1 &
+    node=$!
+    groups+=("$node")
+    start_reader state String
+    start_sender 35.00045 140.00055 "$variance"
+    wait_log "$logs/state" inside 1 || ng "$line"
+    stop_group "$sender"
+    stop_group "$reader"
+    stop_group "$node"
+    check_no_traceback "$line"
+}
+
+check_launch "$LINENO" 1
+cat >"$logs/config.yaml" <<'EOF'
+fence_monitor:
+  ros__parameters:
+    polygon: [35.0, 140.0, 35.0, 140.0011, 35.0009, 140.0011, 35.0009, 140.0]
+    k_sigma: 1.0
+    timeout: 2.0
+EOF
+check_launch "$LINENO" 900 "config:=$logs/config.yaml"
+
 if [ "$res" != 0 ]; then
     cat "$logs"/*
 fi

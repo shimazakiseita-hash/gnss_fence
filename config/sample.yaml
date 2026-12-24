@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Seita Shimazaki
+# SPDX-License-Identifier: BSD-3-Clause
+fence_monitor:
+  ros__parameters:
+    # 緯度・経度の順（度）。最初の頂点は最後に繰り返さず、整数でなく小数で書く。
+    polygon: [
+      35.0, 140.0,
+      35.0, 140.0011,
+      35.0009, 140.0011,
+      35.0009, 140.0
+    ]
+    # σの倍率。
+    k_sigma: 2.0
+    # 測位が途絶したと判定するまでの秒数。
+    timeout: 2.0
