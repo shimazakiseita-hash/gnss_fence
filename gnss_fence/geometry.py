@@ -5,6 +5,13 @@
 import math
 
 
+def horizontal_sigma(covariance):
+    '''水平共分散行列の最大固有値から標準偏差を求める。'''
+    east, correlation, north = covariance[0], covariance[1], covariance[4]
+    largest = (east + north + math.sqrt((east - north) ** 2 + 4 * correlation ** 2)) / 2
+    return math.sqrt(largest)
+
+
 def to_local(lat0, lon0, lat, lon):
     '''WGS84の曲率半径を使い、東向きと北向きの距離に変換する。'''
     semi_major = 6378137.0

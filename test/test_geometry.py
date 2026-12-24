@@ -8,6 +8,7 @@ import pytest
 
 from gnss_fence.geometry import (
     distance_to_segment,
+    horizontal_sigma,
     is_inside,
     signed_margin,
     to_local,
@@ -21,6 +22,19 @@ CONCAVE = [(35, 140), (35, 140.002), (35.001, 140.002),
            (35.001, 140.001), (35.002, 140.001), (35.002, 140)]
 DATELINE = [(0, 179.999), (0, -179.999),
             (0.001, -179.999), (0.001, 179.999)]
+
+
+@pytest.mark.parametrize('east, north, correlation, expected', [
+    (4, 1, 0, 2),
+    (1, 4, 0, 2),
+    (2, 2, 1, math.sqrt(3)),
+    (2, 2, -1, math.sqrt(3)),
+])
+@pytest.mark.parametrize('up, east_up, north_up', [(1, 0, 0), (100, 0, 0), (100, 3, -4)])
+def test_horizontal_sigma(east, north, correlation, expected, up, east_up, north_up):
+    covariance = [east, correlation, east_up, correlation, north, north_up,
+                  east_up, north_up, up]
+    assert horizontal_sigma(covariance) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize('reverse', [False, True])

@@ -86,7 +86,9 @@ check_case() {
 }
 
 check_case "$LINENO" 35.00045 140.00055 1 inside 49.92
+check_case "$LINENO" 35.00045 140.00055 900 uncertain 49.92
 check_case "$LINENO" 35.00045 140.0020 1 outside -82.16
+check_case "$LINENO" 35.00045 140.00002 4 uncertain 1.83
 
 kill -INT -- "-$node" 2>/dev/null || ng "$LINENO"
 if ! wait_group "$node" 10; then
