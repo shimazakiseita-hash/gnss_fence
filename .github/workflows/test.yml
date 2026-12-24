@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Seita Shimazaki
+# SPDX-License-Identifier: BSD-3-Clause
+
+name: test
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: ros:jazzy
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ros2_ws/src/gnss_fence
+      - run: bash -xv ./ros2_ws/src/gnss_fence/test/test.bash $GITHUB_WORKSPACE
