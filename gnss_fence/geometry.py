@@ -4,6 +4,8 @@
 
 import math
 
+LENGTH_TOLERANCE = 1e-6
+
 
 def horizontal_sigma(covariance):
     '''水平共分散行列の最大固有値から標準偏差を求める。'''
@@ -69,3 +71,57 @@ def signed_margin(lat, lon, polygon):
     distance = min(distance_to_segment(vertex, local[(index + 1) % len(local)])
                    for index, vertex in enumerate(local))
     return distance if is_inside(local) else -distance
+
+
+def point_segment_distance(point, a, b):
+    '''指定点を原点に移して線分までの距離を求める。'''
+    return distance_to_segment((a[0] - point[0], a[1] - point[1]),
+                               (b[0] - point[0], b[1] - point[1]))
+
+
+def segments_intersect(a, b, c, d):
+    '''端点の接触と辺どうしの交差を調べる。'''
+    if min(point_segment_distance(a, c, d), point_segment_distance(b, c, d),
+           point_segment_distance(c, a, b), point_segment_distance(d, a, b)
+           ) <= LENGTH_TOLERANCE:
+        return True
+
+    def cross(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    return (cross(a, b, c) * cross(a, b, d) < 0
+            and cross(c, d, a) * cross(c, d, b) < 0)
+
+
+def parse_polygon(values):
+    '''平らな緯度経度列を検査して頂点の列を返す。'''
+    if values is None:
+        raise ValueError('polygon is required.')
+    if len(values) % 2:
+        raise ValueError('polygon must contain latitude/longitude pairs.')
+    if len(values) < 6:
+        raise ValueError('polygon must have at least three vertices.')
+    polygon = list(zip(values[::2], values[1::2]))
+    if any(not math.isfinite(lat) or not -90 <= lat <= 90
+           or not math.isfinite(lon) or not -180 <= lon <= 180 for lat, lon in polygon):
+        raise ValueError('polygon coordinates must be finite and within range.')
+    lat0 = sum(lat for lat, lon in polygon) / len(polygon)
+    lon0 = polygon[0][1]
+    longitudes = unwrap_longitudes(lon0, [lon for lat, lon in polygon])
+    local = [to_local(lat0, lon0, lat, lon)
+             for (lat, _), lon in zip(polygon, longitudes)]
+    edges = list(zip(local, local[1:] + local[:1]))
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in edges]
+    if min(lengths) <= LENGTH_TOLERANCE:
+        raise ValueError('polygon has the same consecutive vertices; '
+                         'do not repeat the first vertex at the end.')
+    for i, (a, b) in enumerate(edges):
+        for j in range(i + 1, len(edges)):
+            if j == i + 1 or (i == 0 and j == len(edges) - 1):
+                continue
+            if segments_intersect(a, b, *edges[j]):
+                raise ValueError('polygon has a self-intersection or touching edges.')
+    area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in edges)) / 2
+    if area <= LENGTH_TOLERANCE * sum(lengths):
+        raise ValueError('polygon has zero area.')
+    return polygon

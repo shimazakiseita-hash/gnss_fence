@@ -48,9 +48,37 @@ if ! colcon test --packages-select gnss_fence --return-code-on-test-failure; the
     colcon test-result --test-result-base build/gnss_fence --verbose
 fi
 
+polygon='polygon:=[35.0,140.0,35.0,140.0011,35.0009,140.0011,35.0009,140.0]'
+
+check_invalid() {
+    local line=$1 reason=$2 status
+    shift 2
+    timeout 10 ros2 run gnss_fence fence_monitor --ros-args "$@" \
+        >"$logs/invalid.out" 2>"$logs/invalid.err"
+    status=$?
+    [ "$status" = 1 ] || ng "$line"
+    grep -q "$reason" "$logs/invalid.err" || ng "$line"
+    if grep -q Traceback "$logs/invalid.err"; then
+        ng "$line"
+    fi
+}
+
+check_invalid "$LINENO" required
+check_invalid "$LINENO" pairs -p 'polygon:=[0.0,0.0,1.0]'
+check_invalid "$LINENO" three -p 'polygon:=[0.0,0.0,1.0,1.0]'
+check_invalid "$LINENO" range -p 'polygon:=[91.0,0.0,0.0,1.0,1.0,0.0]'
+check_invalid "$LINENO" same -p 'polygon:=[0.0,0.0,0.0,0.0,1.0,1.0]'
+check_invalid "$LINENO" intersection -p 'polygon:=[0.0,0.0,1.0,1.0,0.0,1.0,1.0,0.0]'
+check_invalid "$LINENO" area -p 'polygon:=[0.0,0.0,0.0001,0.0001,0.0002,0.0002]'
+check_invalid "$LINENO" polygon -p 'polygon:=[0,0,0,1,1,0]'
+for value in 0.0 -1.0 .nan .inf 3; do
+    check_invalid "$LINENO" k_sigma -p "$polygon" -p "k_sigma:=$value"
+    check_invalid "$LINENO" timeout -p "$polygon" -p "timeout:=$value"
+done
+
 start_node() {
     env --default-signal=INT setsid ros2 run gnss_fence fence_monitor --ros-args \
-        -p 'polygon:=[35.0,140.0,35.0,140.0011,35.0009,140.0011,35.0009,140.0]' \
+        -p "$polygon" \
         "$@" >"$logs/node" 2>&1 &
     node=$!
     groups+=("$node")

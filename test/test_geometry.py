@@ -10,6 +10,7 @@ from gnss_fence.geometry import (
     distance_to_segment,
     horizontal_sigma,
     is_inside,
+    parse_polygon,
     signed_margin,
     to_local,
     unwrap_longitudes,
@@ -98,3 +99,37 @@ def test_is_inside(reverse):
     outside = [(-2, -2), (2, -2), (2, -1), (-1, -1), (-1, 2), (-2, 2)]
     assert is_inside(inside[::-1] if reverse else inside)
     assert not is_inside(outside[::-1] if reverse else outside)
+
+
+@pytest.mark.parametrize('polygon', [
+    SQUARE, SQUARE[::-1], CONCAVE, DATELINE,
+    [(0, 0), (0, 0.0001), (0, 0.0002), (0.0002, 0.0002), (0.0002, 0)],
+])
+def test_parse_polygon(polygon):
+    assert parse_polygon([value for vertex in polygon for value in vertex]) == polygon
+
+
+@pytest.mark.parametrize('values, reason', [
+    (None, 'polygon.*required'),
+    ([], 'polygon.*three'),
+    ([0, 0, 1], 'polygon.*pairs'),
+    ([0, 0, 1, 1], 'polygon.*three'),
+    ([91, 0, 0, 1, 1, 0], 'polygon.*range'),
+    ([-91, 0, 0, 1, 1, 0], 'polygon.*range'),
+    ([0, 181, 0, 1, 1, 0], 'polygon.*range'),
+    ([0, -181, 0, 1, 1, 0], 'polygon.*range'),
+    ([math.nan, 0, 0, 1, 1, 0], 'polygon.*range'),
+    ([0, math.inf, 0, 1, 1, 0], 'polygon.*range'),
+    ([0, 0, 0, 0, 1, 1], 'polygon.*same.*repeat'),
+    ([0, 0, 0, 1, 1, 1, 0, 0], 'polygon.*same.*repeat'),
+    ([0, 180, 0, -180, 1, 179], 'polygon.*same.*repeat'),
+    ([0, 0, 1, 1, 0, 1, 1, 0], 'polygon.*intersection'),
+    ([0, 0, 2, 3, 0, 3, 1, 0], 'polygon.*intersection'),
+    ([0, 0, 0, 2, 2, 2, 0, 1, 2, 0], 'polygon.*intersection'),
+    ([0, 0, 0.0001, 0.0001, 0.0002, 0.0002], 'polygon.*area'),
+    ([0, 0, 0, 2, 0, 1, 1, 1, 1, 0], 'polygon.*intersection'),
+    ([0, 0, 0, 2, 1, 2, 1, 0, 2, 0], 'polygon.*intersection'),
+])
+def test_parse_polygon_invalid(values, reason):
+    with pytest.raises(ValueError, match=reason):
+        parse_polygon(values)

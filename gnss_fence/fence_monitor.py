@@ -3,9 +3,11 @@
 '''GNSSの位置からフェンスの内外と境界までの距離を配信する。'''
 
 import math
+import sys
 
 import rclpy
 from rclpy.clock import Clock, ClockType
+from rclpy.exceptions import InvalidParameterTypeException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -13,7 +15,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import NavSatFix
 from std_msgs.msg import Float64, String
 
-from gnss_fence.geometry import horizontal_sigma, signed_margin
+from gnss_fence.geometry import horizontal_sigma, parse_polygon, signed_margin
 
 
 def is_usable(fix):
@@ -42,9 +44,13 @@ class FenceMonitor(Node):
     def __init__(self):
         super().__init__('fence_monitor')
         polygon = self.declare_parameter('polygon', Parameter.Type.DOUBLE_ARRAY).value
-        self.polygon = list(zip(polygon[::2], polygon[1::2]))
+        self.polygon = parse_polygon(polygon)
         self.k_sigma = self.declare_parameter('k_sigma', 2.0).value
         self.timeout = self.declare_parameter('timeout', 2.0).value
+        for name in ['k_sigma', 'timeout']:
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{name} must be finite and greater than zero.')
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.last_fix_time = self.steady_clock.now()
         self.state_publisher = self.create_publisher(String, 'fence/state', 10)
@@ -75,7 +81,11 @@ class FenceMonitor(Node):
 def main(args=None):
     try:
         rclpy.init(args=args)
-        node = FenceMonitor()
+        try:
+            node = FenceMonitor()
+        except (ValueError, InvalidParameterTypeException) as error:
+            print(f'fence_monitor: {error}', file=sys.stderr)
+            return 1
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
