@@ -48,37 +48,64 @@ if ! colcon test --packages-select gnss_fence --return-code-on-test-failure; the
     colcon test-result --test-result-base build/gnss_fence --verbose
 fi
 
-env --default-signal=INT setsid ros2 run gnss_fence fence_monitor --ros-args \
-    -p 'polygon:=[35.0,140.0,35.0,140.0011,35.0009,140.0011,35.0009,140.0]' \
-    >"$logs/node" 2>&1 &
-node=$!
-groups+=("$node")
+start_node() {
+    env --default-signal=INT setsid ros2 run gnss_fence fence_monitor --ros-args \
+        -p 'polygon:=[35.0,140.0,35.0,140.0011,35.0009,140.0011,35.0009,140.0]' \
+        "$@" >"$logs/node" 2>&1 &
+    node=$!
+    groups+=("$node")
+}
+
+start_sender() {
+    local lat=$1 lon=$2 v=$3 status=${4:-0} covariance_type=${5:-2}
+    env --default-signal=INT setsid ros2 topic pub -r 10 /fix sensor_msgs/msg/NavSatFix \
+        "{status: {status: $status}, latitude: $lat, longitude: $lon,
+        position_covariance: [$v,0,0,0,$v,0,0,0,$v],
+        position_covariance_type: $covariance_type}" >"$logs/pub" 2>&1 &
+    sender=$!
+    groups+=("$sender")
+}
+
+start_reader() {
+    local topic=$1 type=$2
+    shift 2
+    : >"$logs/$topic"
+    env --default-signal=INT setsid ros2 topic echo --no-daemon "$@" \
+        --field data "/fence/$topic" "std_msgs/msg/$type" \
+        >"$logs/$topic" 2>"$logs/$topic.err" &
+    reader=$!
+    groups+=("$reader")
+}
+
+wait_log() {
+    local file=$1 value=$2 count=$3 deadline=$((SECONDS + 20))
+    until [ "$(grep -Fxc -- "$value" "$file")" -ge "$count" ]; do
+        (( SECONDS >= deadline )) && return 1
+        sleep 0.1
+    done
+}
+
+start_node -p timeout:=3600.0
 
 check_case() {
     local line=$1 lat=$2 lon=$3 v=$4 state=$5 margin=$6
-    local sender state_reader margin_reader
-    env --default-signal=INT setsid ros2 topic pub -r 10 /fix sensor_msgs/msg/NavSatFix \
-        "{status: {status: 0}, latitude: $lat, longitude: $lon,
-        position_covariance: [$v,0,0,0,$v,0,0,0,$v], position_covariance_type: 2}" \
-        >"$logs/pub" 2>&1 &
-    sender=$!
-    groups+=("$sender")
-    env --default-signal=INT setsid timeout -k 2 20 ros2 topic echo --once --no-daemon \
-        --field data /fence/state std_msgs/msg/String >"$logs/state" 2>"$logs/state.err" &
-    state_reader=$!
-    groups+=("$state_reader")
-    env --default-signal=INT setsid timeout -k 2 20 ros2 topic echo --once --no-daemon \
-        --field data /fence/margin std_msgs/msg/Float64 >"$logs/margin" 2>"$logs/margin.err" &
-    margin_reader=$!
-    groups+=("$margin_reader")
-    wait "$state_reader" || ng "$line"
-    wait "$margin_reader" || ng "$line"
+    local sender state_reader margin_reader reader
+    start_sender "$lat" "$lon" "$v" "${7:-0}" "${8:-2}"
+    start_reader state String --once
+    state_reader=$reader
+    start_reader margin Float64 --once
+    margin_reader=$reader
+    wait_log "$logs/state" "$state" 1 || ng "$line"
+    wait_log "$logs/margin" '---' 1 || ng "$line"
+    stop_group "$state_reader"
+    stop_group "$margin_reader"
     [ "$(sed '/^---$/d' "$logs/state")" = "$state" ] || ng "$line"
     awk -v expected="$margin" '
         NF && $0 != "---" {
             count++; delta = $1 - expected
             if (delta < 0) delta = -delta
-            ok = (delta <= 0.05)
+            if (expected == "nan") ok = ($1 == "nan")
+            else ok = ($1 != "nan" && delta <= 0.05)
         }
         END { exit !(count == 1 && ok) }
     ' "$logs/margin" || ng "$line"
@@ -90,12 +117,37 @@ check_case "$LINENO" 35.00045 140.00055 900 uncertain 49.92
 check_case "$LINENO" 35.00045 140.0020 1 outside -82.16
 check_case "$LINENO" 35.00045 140.00002 4 uncertain 1.83
 
+check_case "$LINENO" 35.00045 140.00055 1 unknown nan -1
+check_case "$LINENO" 35.00045 140.00055 1 unknown nan 0 0
+check_case "$LINENO" .nan 140.00055 1 unknown nan
+
 kill -INT -- "-$node" 2>/dev/null || ng "$LINENO"
 if ! wait_group "$node" 10; then
     ng "$LINENO"
     kill -KILL -- "-$node" 2>/dev/null
 fi
 wait "$node" || ng "$LINENO"
+if grep -q Traceback "$logs/node"; then
+    ng "$LINENO"
+fi
+
+# 起動直後の途絶、測位の復帰、再途絶を確認する。
+start_node
+start_reader state String
+start_reader margin Float64
+wait_log "$logs/state" unknown 2 || ng "$LINENO"
+wait_log "$logs/margin" nan 2 || ng "$LINENO"
+start_sender 35.00045 140.00055 1
+wait_log "$logs/state" inside 20 || ng "$LINENO"
+if sed -n '/^inside$/,$p' "$logs/state" | grep -q unknown; then
+    ng "$LINENO"
+fi
+stop_group "$sender"
+state_count=$(grep -Fxc unknown "$logs/state")
+margin_count=$(grep -Fxc nan "$logs/margin")
+wait_log "$logs/state" unknown "$((state_count + 2))" || ng "$LINENO"
+wait_log "$logs/margin" nan "$((margin_count + 2))" || ng "$LINENO"
+stop_group "$node"
 if grep -q Traceback "$logs/node"; then
     ng "$LINENO"
 fi

@@ -8,7 +8,7 @@ import math
 def horizontal_sigma(covariance):
     '''水平共分散行列の最大固有値から標準偏差を求める。'''
     east, correlation, north = covariance[0], covariance[1], covariance[4]
-    largest = (east + north + math.sqrt((east - north) ** 2 + 4 * correlation ** 2)) / 2
+    largest = (east + north + math.hypot(east - north, 2 * correlation)) / 2
     return math.sqrt(largest)
 
 
